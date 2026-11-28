@@ -630,27 +630,46 @@ class PhotoAsset(Asset):
 
     @property
     def description(self) -> str:
-        """Get/set the description of the asset; setter requires use of ScriptingBridge so this only works on the default library"""
+        """Get/set the description (caption) of the asset.
+
+        Setting to None or "" removes the description.
+        """
         self._refresh()
         return self.phasset.descriptionProperties().assetDescription()
 
     @description.setter
     def description(self, value: str | None) -> None:
-        """Get/set the description of the asset; setter requires use of ScriptingBridge so this only works on the default library"""
+        """Get/set the description (caption) of the asset.
+
+        Setting to None or "" removes the description.
+        """
         # Implementation Note:
-        # I would like to use PhotoKit to set the asset description and there is a PHChangeRequest.setAssetDescription method
-        # but this fails to set the description. I have spent about 20 hours attempting to reverse engineer this
-        # and have given up for now
-        # Attempting to set the asset description in a change block does not raise an error but fails
-        # to change the description
-        # Unlike all other attributes, the description has validateAssetDescription_error_ and setAssetDescriptionWasSet_
-        # methods implying that setting the description is more involved than other attributes but I have not
-        # been able to successfully make these work
-        # For now, this uses ScriptingBridge to set the description which means it is only valid on the
-        # default (last opened) library
+        # The description is set with the private PHAssetChangeRequest.setCaption: method.
+        # setAssetDescription: is an alias: on macOS 27 it is a single tail call to setCaption:.
+        # setCaption: treats nil as "not changed" (unlike setTitle: it has no "was set" flag),
+        # so None must be passed as "" to clear the description; Photos stores "" as NULL.
+        # Earlier macOS versions appeared to silently ignore this change, so the result is
+        # verified and, if it did not persist, ScriptingBridge is used as a fallback;
+        # ScriptingBridge only works on the default (last opened) library.
+        value = value or ""
+
+        def change_request_handler(change_request: Photos.PHAssetChangeRequest):
+            if change_request.respondsToSelector_("setCaption:"):
+                change_request.setCaption_(value)
+            else:
+                change_request.setAssetDescription_(value)
+
+        self._perform_changes(change_request_handler)
+        if (self.description or "") == value:
+            return
+
+        logger.debug(
+            f"PhotoKit did not set description for {self.uuid}; trying ScriptingBridge"
+        )
         if not self._library.is_default_library():
-            raise RuntimeError(
-                "description setter can only be used on the default library"
+            raise PhotoKitChangeError(
+                f"Unable to set description for {self.uuid}: PhotoKit did not persist the "
+                "change and the ScriptingBridge fallback only works on the default library"
             )
         photo_set_description(self.uuid, value)
 
