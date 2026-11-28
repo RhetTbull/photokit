@@ -576,33 +576,26 @@ class PhotoAsset(Asset):
         return [keywords.objectAtIndex_(idx).title() for idx in range(keywords.count())]
 
     @keywords.setter
-    def keywords(self, keywords: list[str]):
-        """Set keywords associated with asset"""
+    def keywords(self, keywords: list[str] | None):
+        """Set keywords associated with asset, replacing any existing keywords.
+
+        Keywords that do not exist in the library are created. Setting to None or []
+        removes all keywords. A keyword that differs from an existing keyword only in
+        Unicode normalization (e.g. NFC vs NFD) is matched to the existing keyword.
+        """
+        # Implementation Note:
+        # Uses the private PHAssetChangeRequest.setKeywordTitles: which takes an NSSet of
+        # titles, replaces the asset's keywords, and creates any keywords that do not exist.
+        # Titles are matched exactly (case and Unicode normalization sensitive).
+        # setKeywordTitles: treats nil as "not changed", so an empty set is passed to clear.
+        if isinstance(keywords, str):
+            raise TypeError("keywords must be a list of str, not str")
+        titles = self._library._resolve_keyword_titles(list(keywords or []))
+
+        def change_request_handler(change_request: Photos.PHAssetChangeRequest):
+            change_request.setKeywordTitles_(Foundation.NSSet.setWithArray_(titles))
+
         with objc.autorelease_pool():
-            # get PHKeyword objects for current keywords
-            current_phkeywords = self._library._keywords_from_title_list(self.keywords)
-
-            # get PHKeyword objects for new keywords
-            try:
-                new_phkeywords = self._library._keywords_from_title_list(keywords)
-            except PhotoKitFetchFailed:
-                new_phkeywords = []
-            phkeywords_titles = [kw.title() for kw in new_phkeywords]
-
-            # are there any new keywords that need to be created?
-            new_keywords = [kw for kw in keywords if kw not in phkeywords_titles]
-            for kw in new_keywords:
-                new_phkeywords.append(self._library.create_keyword(kw))
-
-            phkeywords_to_remove = [
-                kw for kw in current_phkeywords if kw not in new_phkeywords
-            ]
-
-            def change_request_handler(change_request: Photos.PHAssetChangeRequest):
-                change_request.addKeywords_(new_phkeywords)
-                if phkeywords_to_remove:
-                    change_request.removeKeywords_(phkeywords_to_remove)
-
             self._perform_changes(change_request_handler)
 
     @property

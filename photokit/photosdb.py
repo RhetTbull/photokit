@@ -127,6 +127,17 @@ class PhotosDB:
         logger.debug(f"results = {results}")
         return [r[0] for r in results]
 
+    def get_keyword_titles(self) -> list[str]:
+        """Get the titles of all keywords in the Photos database.
+
+        Returns: list of keyword titles
+        """
+        cursor = self.connection.cursor()
+        cursor.execute("SELECT ZTITLE FROM ZKEYWORD WHERE ZTITLE IS NOT NULL;")
+        results = cursor.fetchall()
+        cursor.close()
+        return [r[0] for r in results]
+
     def get_date_added_for_uuid(self, uuid: str) -> datetime.datetime:
         """Get date added for an asset from the Photos database.
 

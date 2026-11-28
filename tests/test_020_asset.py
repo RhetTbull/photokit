@@ -77,7 +77,7 @@ def test_asset_keywords(asset: photokit.PhotoAsset):
     """Test Asset.keywords"""
     keywords = ["Test", "PhotoKit"]
     asset.keywords = keywords
-    assert asset.keywords == keywords
+    assert sorted(asset.keywords) == sorted(keywords)
 
 
 def test_asset_isphoto_true(asset: photokit.PhotoAsset):
