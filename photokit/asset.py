@@ -471,41 +471,70 @@ class PhotoAsset(Asset):
 
     @property
     def timezone_offset(self) -> int:
-        """Timezone offset (seconds from GMT) of the asset"""
-        # no property that I can find to retrieve this directly
-        # so query the database instead
-        return self._library._photosdb.get_timezone_for_uuid(self.uuid)[0]
+        """Timezone offset (seconds from GMT) of the asset; 0 if the asset has no timezone"""
+        # originalMetadataProperties (private) holds the asset's current timezone name and
+        # offset (ZADDITIONALASSETATTRIBUTES), not the timezone in the original file's EXIF
+        # (that is photosInfoPanelExtendedProperties.timezoneOffset)
+        self._refresh()
+        properties = self.phasset.originalMetadataProperties()
+        return properties.timeZoneOffset() if properties else 0
 
     @timezone_offset.setter
     def timezone_offset(self, tz_offset: int):
-        """Set timezone offset from UTC (in seconds) for asset"""
+        """Set timezone offset from UTC (in seconds) for asset
 
-        def change_request_handler(change_request: Photos.PHAssetChangeRequest):
+        This does not change the date of the asset so the local time of the asset
+        changes to reflect the new timezone.
+        """
+        with objc.autorelease_pool():
             timezone = Foundation.NSTimeZone.timeZoneForSecondsFromGMT_(tz_offset)
-            date = change_request.creationDate()
-            change_request.setTimeZone_withDate_(timezone, date)
-
-        self._perform_changes(change_request_handler)
+            if not timezone:
+                raise ValueError(f"Invalid timezone offset: {tz_offset}")
+            self._set_timezone(timezone)
 
     @property
-    def timezone(self) -> str:
-        """The named timezone of the asset"""
-        return self._library._photosdb.get_timezone_for_uuid(self.uuid)[2]
+    def timezone(self) -> str | None:
+        """The named timezone of the asset or None if the asset has no timezone
+
+        If Photos stores an offset but no timezone name for the asset, the name is derived
+        from the offset, for example "GMT-0700".
+        """
+        self._refresh()
+        properties = self.phasset.originalMetadataProperties()
+        timezone = properties.timeZone() if properties else None
+        return timezone.name() if timezone else None
 
     @timezone.setter
     def timezone(self, tz: str):
-        """Set the named timzone of the asset"""
+        """Set the named timezone of the asset, for example "America/Chicago"
 
+        This does not change the date of the asset so the local time of the asset
+        changes to reflect the new timezone.
+        """
         with objc.autorelease_pool():
-            timezone = Foundation.NSTimeZone.timeZoneWithName_(tz)
+            timezone = Foundation.NSTimeZone.timeZoneWithName_(tz) if tz else None
             if not timezone:
                 raise ValueError(f"Invalid timezone: {tz}")
+            self._set_timezone(timezone)
 
-            def change_request_handler(change_request: Photos.PHAssetChangeRequest):
-                date = change_request.creationDate()
-                change_request.setTimeZone_withDate_(timezone, date)
+    def _set_timezone(self, timezone: Foundation.NSTimeZone):
+        """Set the timezone of the asset
 
-            self._perform_changes(change_request_handler)
+        Args:
+            timezone: NSTimeZone to set
+        """
+        # Uses the private PHAssetChangeRequest.setTimeZone:withDate: which stores the timezone
+        # name and its offset from GMT at date; it does not change the creation date.
+        # The change request's creationDate() is nil unless the date is also being changed,
+        # so the asset's creation date is passed to get the correct offset when daylight
+        # saving time applies (e.g. America/Chicago is -18000 in July, -21600 in January).
+        self._refresh()
+        date = self.phasset.creationDate()
+
+        def change_request_handler(change_request: Photos.PHAssetChangeRequest):
+            change_request.setTimeZone_withDate_(timezone, date)
+
+        self._perform_changes(change_request_handler)
 
     @property
     def location(self) -> tuple[float, float] | None:

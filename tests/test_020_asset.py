@@ -225,6 +225,9 @@ def test_timezone_offset(asset: photokit.PhotoAsset):
     assert isinstance(asset.timezone_offset, int)
     asset.timezone_offset = 0
     assert asset.timezone_offset == 0
+    asset.timezone_offset = -25200
+    assert asset.timezone_offset == -25200
+    assert asset.timezone == "GMT-0700"
 
 
 def test_timezone(asset: photokit.PhotoAsset):
@@ -234,10 +237,42 @@ def test_timezone(asset: photokit.PhotoAsset):
     assert asset.timezone == "America/Chicago"
 
 
-def test_timezone_bad_value(asset: photokit.PhotoAsset):
+def test_timezone_matches_photosdb(
+    library: photokit.PhotoLibrary, asset: photokit.PhotoAsset
+):
+    """Test timezone getters return the values stored in the Photos database"""
+    asset.timezone = "Asia/Kolkata"
+    offset, _, name = library._photosdb.get_timezone_for_uuid(asset.uuid)
+    assert asset.timezone_offset == offset == 19800
+    assert asset.timezone == name == "Asia/Kolkata"
+
+
+def test_timezone_daylight_saving(asset: photokit.PhotoAsset):
+    """Test timezone offset is computed for the asset's date"""
+    date = asset.date
+    try:
+        asset.date = datetime.datetime(2025, 7, 1, 12, 0, 0)
+        asset.timezone = "America/Chicago"
+        assert asset.timezone_offset == -18000
+        asset.date = datetime.datetime(2025, 1, 15, 12, 0, 0)
+        asset.timezone = "America/Chicago"
+        assert asset.timezone_offset == -21600
+    finally:
+        asset.date = date
+
+
+@pytest.mark.parametrize("value", ["Foo/Bar", "", None])
+def test_timezone_bad_value(asset: photokit.PhotoAsset, value):
     """Test timezone setter with invalid value"""
     with pytest.raises(ValueError):
-        asset.timezone = "Foo/Bar"
+        asset.timezone = value
+
+
+@pytest.mark.parametrize("value", [64801, -100000])
+def test_timezone_offset_bad_value(asset: photokit.PhotoAsset, value):
+    """Test timezone_offset setter with invalid value"""
+    with pytest.raises(ValueError):
+        asset.timezone_offset = value
 
 
 def test_asset_location(asset: photokit.PhotoAsset, expected: osxphotos.PhotoInfo):
