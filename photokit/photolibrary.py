@@ -38,6 +38,7 @@ from .keyword import _fetch_keywords
 from .objc_utils import NSURL_to_path
 from .photosdb import PhotosDB
 from .platform import get_macos_version
+from .unicode import normalize_unicode
 
 logger = logging.getLogger("photokit")
 
@@ -1174,10 +1175,8 @@ class PhotoLibrary:
             PhotoKitCreateKeywordError if unable to create keyword
 
         Note: this does not add the keyword to any assets; it only creates the keyword in the library.
-        Keywords must be created in the library before they can be added to assets.
-
-        In general you should be able to use Asset().keywords setter to add a keyword to an asset without
-        calling this method directly.
+        The Asset().keywords setter creates any keywords that do not exist, so you do not need to
+        call this method before setting an asset's keywords.
         """
 
         with objc.autorelease_pool():
@@ -1496,6 +1495,40 @@ class PhotoLibrary:
 
         # single library mode
         return _fetch_keywords(titles)
+
+    def _resolve_keyword_titles(self, titles: list[str]) -> list[str]:
+        """Return the keyword titles to assign to an asset for the given titles
+
+        Photos matches keyword titles exactly, so the same text in a different Unicode
+        normalization form (for example NFC vs NFD) creates a separate keyword. Each title
+        is mapped to an existing keyword that differs only in normalization; titles with no
+        existing keyword are normalized with normalize_unicode(). Empty and duplicate titles
+        are removed.
+
+        Args:
+            titles: list of str, keyword titles
+
+        Returns: list of str, keyword titles in the same order as titles
+        """
+        existing = self._photosdb.get_keyword_titles()
+        existing_titles = set(existing)
+        existing_by_normalized: dict[str, str] = {}
+        for title in sorted(existing):
+            key = normalize_unicode(title)
+            # prefer the existing keyword that is already in normalized form
+            if key not in existing_by_normalized or title == key:
+                existing_by_normalized[key] = title
+
+        resolved = []
+        for title in titles:
+            if not title:
+                continue
+            if title not in existing_titles:
+                key = normalize_unicode(title)
+                title = existing_by_normalized.get(key, key)
+            if title not in resolved:
+                resolved.append(title)
+        return resolved
 
     def _default_album(self):
         """Fetch the default Photos album"""
